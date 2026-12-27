@@ -1,0 +1,43 @@
+
+/* Responsive Application Layout */
+
+.app-sidebar {
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.app-main {
+  width: auto;
+  max-width: 100%;
+}
+
+.app-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.app-page-content > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-page-content :where(.overflow-x-auto) {
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Mobile devices */
+
+@media (max-width: 767px) {
+
+  .app-sidebar {
+    padding-bottom: max(
+      1.25rem,
+      env(safe-area-inset-bottom)
+    );
+  }
+
+  .app-header {
+    gap: .5rem;
+  }
+}
