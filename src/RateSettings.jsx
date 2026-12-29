@@ -19,6 +19,11 @@ const defaultRates = [
   { from: 31, to: 35, rate: 150 },
   { from: 36, to: 40, rate: 210 },
   { from: 41, to: 50, rate: 280 },
+  { from: 51, to: 60, rate: 360 },
+  { from: 61, to: 70, rate: 450 },
+  { from: 71, to: 80, rate: 550 },
+  { from: 81, to: 90, rate: 660 },
+  { from: 91, to: 100, rate: 780 },
 ]
 
 export default function RateSettings() {
@@ -35,7 +40,22 @@ export default function RateSettings() {
         const snapshot = await getDoc(ref)
 
         if (snapshot.exists() && Array.isArray(snapshot.data().rates)) {
-          setRates(snapshot.data().rates)
+          const savedRates = snapshot.data().rates
+
+          // Load existing rates and append new ranges if missing
+          const updatedRates = defaultRates.map((defaultItem) => {
+            const savedItem = savedRates.find(
+              item =>
+                Number(item.from) === defaultItem.from &&
+                Number(item.to) === defaultItem.to
+            )
+
+            return savedItem
+              ? { ...defaultItem, rate: Number(savedItem.rate) }
+              : defaultItem
+          })
+
+          setRates(updatedRates)
         }
       } catch (err) {
         console.error(err)
@@ -62,7 +82,7 @@ export default function RateSettings() {
     setError('')
     setMessage('')
 
-    const valid = rates.length === 9 && rates.every((item, index) => {
+    const valid = rates.length === defaultRates.length && rates.every((item, index) => {
       return (
         item.from === defaultRates[index].from &&
         item.to === defaultRates[index].to &&
@@ -201,8 +221,7 @@ export default function RateSettings() {
           <h3 className="font-semibold">Important Note</h3>
         </div>
         <p className="mt-2 text-sm text-slate-500">
-          The current rate chart covers 1–50 units only. Rates above 50
-          units have not been configured.
+          The current rate chart covers 1–100 units.
         </p>
       </div>
 

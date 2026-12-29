@@ -24,6 +24,8 @@ import {
   X,
 } from "lucide-react";
 
+const SERVICE_CHARGE = 100;
+
 const defaultRates = [
   { from: 1, to: 5, rate: 15 },
   { from: 6, to: 10, rate: 20 },
@@ -34,10 +36,16 @@ const defaultRates = [
   { from: 31, to: 35, rate: 150 },
   { from: 36, to: 40, rate: 210 },
   { from: 41, to: 50, rate: 280 },
+  { from: 51, to: 60, rate: 360 },
+  { from: 61, to: 70, rate: 450 },
+  { from: 71, to: 80, rate: 550 },
+  { from: 81, to: 90, rate: 660 },
+  { from: 91, to: 100, rate: 780 },
 ];
 
 function getLocalMonth() {
   const date = new Date();
+
   return `${date.getFullYear()}-${String(
     date.getMonth() + 1
   ).padStart(2, "0")}`;
@@ -90,7 +98,7 @@ function calculateBill(units, rates) {
   if (
     !Number.isFinite(units) ||
     units < 0 ||
-    units > 50 ||
+    units > 100 ||
     !validateRates(rates)
   ) {
     return null;
@@ -101,7 +109,8 @@ function calculateBill(units, rates) {
   for (const slab of rates) {
     const slabUnits = Math.max(
       0,
-      Math.min(units, Number(slab.to)) - Number(slab.from) + 1
+      Math.min(units, Number(slab.to)) -
+        Number(slab.from) + 1
     );
 
     total += slabUnits * Number(slab.rate);
@@ -116,7 +125,9 @@ function formatMoney(amount) {
 
 function formatMonth(month) {
   if (!month) return "";
+
   const [year, monthNumber] = month.split("-");
+
   return new Date(
     Number(year),
     Number(monthNumber) - 1,
@@ -131,6 +142,7 @@ export default function MonthlyBills() {
   const [residents, setResidents] = useState([]);
   const [allBills, setAllBills] = useState([]);
   const [readings, setReadings] = useState({});
+  const [divisions, setDivisions] = useState({});
   const [rates, setRates] = useState(defaultRates);
 
   const [month, setMonth] = useState(getLocalMonth());
@@ -138,14 +150,16 @@ export default function MonthlyBills() {
   const [loading, setLoading] = useState(true);
   const [ratesLoading, setRatesLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
   const [editingBillId, setEditingBillId] = useState(null);
   const [editingCurrent, setEditingCurrent] = useState("");
+  const [editingDivideBy, setEditingDivideBy] = useState(1);
 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("info");
   const [ratesError, setRatesError] = useState("");
 
-  // Listen to all residents
+  // Listen to residents
   useEffect(() => {
     const unsubscribe = onSnapshot(
       collection(db, "residents"),
@@ -156,6 +170,7 @@ export default function MonthlyBills() {
             ...item.data(),
           }))
         );
+
         setLoading(false);
       },
       (error) => {
@@ -169,7 +184,7 @@ export default function MonthlyBills() {
     return () => unsubscribe();
   }, []);
 
-  // Listen to all monthly bills
+  // Listen to monthly bills
   useEffect(() => {
     const unsubscribe = onSnapshot(
       collection(db, "monthlyBills"),
@@ -203,6 +218,7 @@ export default function MonthlyBills() {
             setRatesError(
               "Firebase water rates නිවැරදි නැහැ. Rate Settings පරීක්ෂා කරන්න."
             );
+
             setRatesLoading(false);
             return;
           }
@@ -231,18 +247,27 @@ export default function MonthlyBills() {
     return () => unsubscribe();
   }, []);
 
-  // Clear unsaved readings when the selected month changes
   const handleMonthChange = (value) => {
     setMonth(value);
     setReadings({});
+    setDivisions({});
     setEditingBillId(null);
     setEditingCurrent("");
+    setEditingDivideBy(1);
     setMessage("");
     setMessageType("info");
   };
 
+  // Active residents sorted by House ID (1 to 57)
   const activeResidents = useMemo(
-    () => residents.filter((resident) => resident.active === true),
+    () =>
+      residents
+        .filter((resident) => resident.active === true)
+        .sort(
+          (a, b) =>
+            Number(a.houseId ?? 999999) -
+            Number(b.houseId ?? 999999)
+        ),
     [residents]
   );
 
@@ -261,24 +286,53 @@ export default function MonthlyBills() {
     return map;
   }, [selectedMonthBills]);
 
-  // Prepare rows using the selected month's previous bill
+  // Prepare rows
   const rows = useMemo(() => {
     const previousMonth = getPreviousMonth(month);
 
     const rowsForResidents = activeResidents.map((resident) => {
       const existingBill = billByResident.get(resident.id);
 
+      // Existing saved bill
       if (existingBill) {
         const isEditing = editingBillId === existingBill.id;
+
         const current = isEditing
           ? (editingCurrent === "" ? null : Number(editingCurrent))
           : Number(existingBill.currentReading);
+
         const last = Number(existingBill.lastReading);
-        const units = current === null ? null : current - last;
-        const billRates = getValidBillRates(existingBill.ratesApplied, rates);
-        const amount = units === null || !billRates
-          ? null
-          : calculateBill(units, billRates);
+
+        const rawUnits =
+          current === null ? null : current - last;
+
+        const divideBy = isEditing
+          ? Number(editingDivideBy || 1)
+          : Number(existingBill.divideBy || 1);
+
+        const units =
+          rawUnits === null ? null : rawUnits / divideBy;
+
+        const billRates = getValidBillRates(
+          existingBill.ratesApplied,
+          rates
+        );
+
+        const waterAmount =
+          units === null || !billRates
+            ? null
+            : calculateBill(units, billRates);
+
+        // Existing bills keep their original service charge.
+        // Old bills without a serviceCharge field remain unchanged.
+        const serviceCharge = Number(
+          existingBill.serviceCharge ?? 0
+        );
+
+        const amount =
+          waterAmount === null
+            ? null
+            : waterAmount + serviceCharge;
 
         return {
           resident,
@@ -288,6 +342,10 @@ export default function MonthlyBills() {
           last,
           current,
           units,
+          rawUnits,
+          divideBy,
+          waterAmount,
+          serviceCharge,
           amount,
           canEnter: false,
           reason: "",
@@ -310,7 +368,6 @@ export default function MonthlyBills() {
         lastReading = Number(previousBill.currentReading);
         canEnter = true;
       } else if (residentBills.length === 0) {
-        // No bill history yet: use the resident's starting reading
         lastReading = Number(resident.currentReading || 0);
         canEnter = true;
       } else {
@@ -325,13 +382,26 @@ export default function MonthlyBills() {
           ? null
           : Number(value);
 
-      const units =
+      const rawUnits =
         current === null || lastReading === null
           ? null
           : current - lastReading;
 
-      const amount =
+      const divideBy = Number(divisions[resident.id] || 1);
+
+      const units =
+        rawUnits === null ? null : rawUnits / divideBy;
+
+      const waterAmount =
         units === null ? null : calculateBill(units, rates);
+
+      // New bills have Rs.100 service charge
+      const serviceCharge = SERVICE_CHARGE;
+
+      const amount =
+        waterAmount === null
+          ? null
+          : waterAmount + serviceCharge;
 
       return {
         resident,
@@ -340,13 +410,17 @@ export default function MonthlyBills() {
         last: lastReading,
         current,
         units,
+        rawUnits,
+        divideBy,
+        waterAmount,
+        serviceCharge,
         amount,
         canEnter,
         reason,
       };
     });
 
-    // Also show bills belonging to residents who are now inactive
+    // Show bills of inactive residents too
     const inactiveSavedBills = selectedMonthBills
       .filter(
         (bill) =>
@@ -354,32 +428,58 @@ export default function MonthlyBills() {
             (resident) => resident.id === bill.residentId
           )
       )
-      .map((bill) => ({
-        resident: {
-          id: bill.residentId,
-          name: bill.residentName || "Unknown Resident",
-        },
-        bill,
-        saved: true,
-        last: Number(bill.lastReading),
-        current: Number(bill.currentReading),
-        units: Number(bill.units),
-        amount: Number(bill.amount),
-        canEnter: false,
-        reason: "",
-      }));
+      .map((bill) => {
+        const waterAmount = Number(
+          bill.waterAmount ?? bill.amount ?? 0
+        );
 
-    return [...rowsForResidents, ...inactiveSavedBills];
+        const serviceCharge = Number(
+          bill.serviceCharge ?? 0
+        );
+
+        return {
+          resident: {
+            id: bill.residentId,
+            houseId: residents.find(
+              (resident) => resident.id === bill.residentId
+            )?.houseId ?? bill.houseId ?? null,
+            name: bill.residentName || "Unknown Resident",
+          },
+          bill,
+          saved: true,
+          editing: false,
+          last: Number(bill.lastReading),
+          current: Number(bill.currentReading),
+          units: Number(bill.units),
+          rawUnits: Number(bill.rawUnits ?? bill.units),
+          divideBy: Number(bill.divideBy || 1),
+          waterAmount,
+          serviceCharge,
+          amount: Number(
+            bill.amount ?? waterAmount + serviceCharge
+          ),
+          canEnter: false,
+          reason: "",
+        };
+      });
+
+    return [...rowsForResidents, ...inactiveSavedBills].sort(
+      (a, b) =>
+        Number(a.resident.houseId ?? 999999) -
+        Number(b.resident.houseId ?? 999999)
+    );
   }, [
     activeResidents,
     allBills,
     billByResident,
     month,
     readings,
+    divisions,
     rates,
     selectedMonthBills,
     editingBillId,
     editingCurrent,
+    editingDivideBy,
   ]);
 
   const totalAmount = useMemo(
@@ -410,17 +510,18 @@ export default function MonthlyBills() {
   const startEditing = (bill) => {
     setEditingBillId(bill.id);
     setEditingCurrent(String(bill.currentReading));
+    setEditingDivideBy(Number(bill.divideBy || 1));
     setMessage("");
   };
 
   const cancelEditing = () => {
     setEditingBillId(null);
     setEditingCurrent("");
+    setEditingDivideBy(1);
     setMessage("");
   };
 
-  // Update the selected bill and safely recalculate all later bills
-  // for the same resident so their opening readings remain consistent.
+  // Update saved bill and recalculate later bills
   const updateSavedBill = async (bill) => {
     const newCurrent = Number(editingCurrent);
 
@@ -430,27 +531,53 @@ export default function MonthlyBills() {
       newCurrent < Number(bill.lastReading) ||
       newCurrent < 0
     ) {
-      setMessage("Current Reading එක Last Reading එකට වඩා අඩු නොවිය යුතුයි.");
+      setMessage(
+        "Current Reading එක Last Reading එකට වඩා අඩු නොවිය යුතුයි."
+      );
       setMessageType("error");
       return;
     }
 
-    const billRates = getValidBillRates(bill.ratesApplied, rates);
-    const newUnits = newCurrent - Number(bill.lastReading);
+    const billRates = getValidBillRates(
+      bill.ratesApplied,
+      rates
+    );
+
+    const newRawUnits =
+      newCurrent - Number(bill.lastReading);
+
+    const newDivideBy = Number(editingDivideBy || 1);
+    const newUnits = newRawUnits / newDivideBy;
 
     if (!billRates) {
-      setMessage("Water Rate Settings නිවැරදි නැහැ. Rates පරීක්ෂා කරන්න.");
+      setMessage(
+        "Water Rate Settings නිවැරදි නැහැ. Rates පරීක්ෂා කරන්න."
+      );
       setMessageType("error");
       return;
     }
 
-    const newAmount = calculateBill(newUnits, billRates);
+    const newWaterAmount = calculateBill(
+      newUnits,
+      billRates
+    );
 
-    if (newAmount === null) {
-      setMessage("Units 50 ඉක්මවා ඇත හෝ Rate Settings නිවැරදි නැහැ. Update කළ නොහැක.");
+    if (newWaterAmount === null) {
+      setMessage(
+        "Units 100 ඉක්මවා ඇත හෝ Rate Settings නිවැරදි නැහැ. Update කළ නොහැක."
+      );
       setMessageType("error");
       return;
     }
+
+    // Keep the existing service charge.
+    // Old bills without serviceCharge remain without it.
+    const newServiceCharge = Number(
+      bill.serviceCharge ?? 0
+    );
+
+    const newAmount =
+      newWaterAmount + newServiceCharge;
 
     setSaving(true);
     setMessage("");
@@ -460,44 +587,90 @@ export default function MonthlyBills() {
         .filter((item) => item.residentId === bill.residentId)
         .sort((a, b) => a.month.localeCompare(b.month));
 
-      const editedIndex = residentBills.findIndex((item) => item.id === bill.id);
-      if (editedIndex < 0) throw new Error("Bill එක සොයාගත නොහැක.");
+      const editedIndex = residentBills.findIndex(
+        (item) => item.id === bill.id
+      );
+
+      if (editedIndex < 0) {
+        throw new Error("Bill එක සොයාගත නොහැක.");
+      }
 
       let previousReading = newCurrent;
-      const updates = [{
-        bill: bill,
-        lastReading: Number(bill.lastReading),
-        currentReading: newCurrent,
-        units: newUnits,
-        amount: newAmount,
-        ratesApplied: billRates,
-      }];
 
-      for (let index = editedIndex + 1; index < residentBills.length; index++) {
+      const updates = [
+        {
+          bill,
+          lastReading: Number(bill.lastReading),
+          currentReading: newCurrent,
+          units: newUnits,
+          rawUnits: newRawUnits,
+          divideBy: newDivideBy,
+          waterAmount: newWaterAmount,
+          serviceCharge: newServiceCharge,
+          amount: newAmount,
+          ratesApplied: billRates,
+        },
+      ];
+
+      // Recalculate later months
+      for (
+        let index = editedIndex + 1;
+        index < residentBills.length;
+        index++
+      ) {
         const laterBill = residentBills[index];
         const laterCurrent = Number(laterBill.currentReading);
 
-        if (!Number.isFinite(laterCurrent) || laterCurrent < previousReading) {
+        if (
+          !Number.isFinite(laterCurrent) ||
+          laterCurrent < previousReading
+        ) {
           throw new Error(
             `${formatMonth(laterBill.month)} මාසයේ Current Reading (${laterCurrent}) අලුත් Last Reading (${previousReading}) ට වඩා අඩුයි. පසුව ඇති Bill එකේ Reading එකත් නිවැරදි කළ යුතුයි.`
           );
         }
 
-        const laterUnits = laterCurrent - previousReading;
-        const laterRates = getValidBillRates(laterBill.ratesApplied, rates);
-        const laterAmount = laterRates
+        const laterRawUnits =
+          laterCurrent - previousReading;
+
+        const laterDivideBy =
+          Number(laterBill.divideBy || 1);
+
+        const laterUnits =
+          laterRawUnits / laterDivideBy;
+
+        const laterRates = getValidBillRates(
+          laterBill.ratesApplied,
+          rates
+        );
+
+        const laterWaterAmount = laterRates
           ? calculateBill(laterUnits, laterRates)
           : null;
 
-        if (laterAmount === null) {
-          throw new Error(`${formatMonth(laterBill.month)} Bill එකේ Units 50 ඉක්මවා ඇති නිසා Update කළ නොහැක.`);
+        if (laterWaterAmount === null) {
+          throw new Error(
+            `${formatMonth(laterBill.month)} Bill එකේ Units 100 ඉක්මවා ඇති නිසා Update කළ නොහැක.`
+          );
         }
+
+        // Preserve service charge of each existing later bill
+        const laterServiceCharge = Number(
+          laterBill.serviceCharge ?? 0
+        );
+
+        const laterAmount =
+          laterWaterAmount + laterServiceCharge;
 
         updates.push({
           bill: laterBill,
           lastReading: previousReading,
           currentReading: laterCurrent,
           units: laterUnits,
+          rawUnits: laterRawUnits,
+          divideBy: laterDivideBy,
+          waterAmount: laterWaterAmount,
+          serviceCharge: laterServiceCharge,
           amount: laterAmount,
           ratesApplied: laterRates,
         });
@@ -508,44 +681,68 @@ export default function MonthlyBills() {
       const batch = writeBatch(db);
 
       updates.forEach((item) => {
-        batch.update(doc(db, "monthlyBills", item.bill.id), {
-          lastReading: item.lastReading,
-          currentReading: item.currentReading,
-          units: item.units,
-          amount: item.amount,
-          ratesApplied: item.ratesApplied.map((rate) => ({
-            from: Number(rate.from),
-            to: Number(rate.to),
-            rate: Number(rate.rate),
-          })),
-          updatedAt: serverTimestamp(),
-        });
+        batch.update(
+          doc(db, "monthlyBills", item.bill.id),
+          {
+            lastReading: item.lastReading,
+            currentReading: item.currentReading,
+            units: item.units,
+            rawUnits: item.rawUnits,
+            divideBy: item.divideBy,
+
+            waterAmount: item.waterAmount,
+            serviceCharge: item.serviceCharge,
+            amount: item.amount,
+
+            ratesApplied: item.ratesApplied.map((rate) => ({
+              from: Number(rate.from),
+              to: Number(rate.to),
+              rate: Number(rate.rate),
+            })),
+
+            updatedAt: serverTimestamp(),
+          }
+        );
       });
 
-      // Keep the resident's current reading in sync if this is their latest bill.
-      const latestBill = residentBills[residentBills.length - 1];
+      // Update resident's latest reading
+      const latestBill =
+        residentBills[residentBills.length - 1];
+
       if (latestBill) {
-        batch.update(doc(db, "residents", bill.residentId), {
-          currentReading: previousReading,
-          updatedAt: serverTimestamp(),
-        });
+        batch.update(
+          doc(db, "residents", bill.residentId),
+          {
+            currentReading: previousReading,
+            updatedAt: serverTimestamp(),
+          }
+        );
       }
 
       await batch.commit();
 
       setEditingBillId(null);
       setEditingCurrent("");
-      setMessage("Bill එක සාර්ථකව Update කළා. ඊළඟ මාසවල Bills ද නැවත ගණනය කළා.");
+      setEditingDivideBy(1);
+
+      setMessage(
+        "Bill එක සාර්ථකව Update කළා. ඊළඟ මාසවල Bills ද නැවත ගණනය කළා."
+      );
       setMessageType("success");
     } catch (error) {
       console.error(error);
-      setMessage(error.message || "Bill Update කිරීම අසාර්ථකයි.");
+
+      setMessage(
+        error.message || "Bill Update කිරීම අසාර්ථකයි."
+      );
+
       setMessageType("error");
     } finally {
       setSaving(false);
     }
   };
 
+  // Save new monthly bills
   const saveBills = async () => {
     setMessage("");
     setMessageType("info");
@@ -574,7 +771,6 @@ export default function MonthlyBills() {
       return;
     }
 
-    // Do not save if a resident's previous month is missing
     const blockedRows = rows.filter(
       (row) => !row.saved && !row.canEnter
     );
@@ -619,19 +815,21 @@ export default function MonthlyBills() {
         return;
       }
 
-      const units = current - last;
+      const rawUnits = current - last;
+      const divideBy = Number(divisions[resident.id] || 1);
+      const units = rawUnits / divideBy;
 
-      if (units > 50) {
+      if (units > 100) {
         setMessage(
-          `${resident.name}: Units 50 ඉක්මවා ඇත. දැනට Bill එක Save කරන්න බැහැ.`
+          `${resident.name}: බෙදීමෙන් පසුවත් Units 100 ඉක්මවා ඇත. Bill එක Save කරන්න බැහැ.`
         );
         setMessageType("error");
         return;
       }
 
-      const amount = calculateBill(units, rates);
+      const waterAmount = calculateBill(units, rates);
 
-      if (amount === null) {
+      if (waterAmount === null) {
         setMessage(
           `${resident.name}: Bill calculation එක සිදු කළ නොහැක.`
         );
@@ -639,11 +837,18 @@ export default function MonthlyBills() {
         return;
       }
 
+      const serviceCharge = SERVICE_CHARGE;
+      const amount = waterAmount + serviceCharge;
+
       billData.push({
         resident,
         current,
         last,
         units,
+        rawUnits,
+        divideBy,
+        waterAmount,
+        serviceCharge,
         amount,
       });
     }
@@ -651,7 +856,7 @@ export default function MonthlyBills() {
     setSaving(true);
 
     try {
-      // Recheck duplicates directly in Firestore
+      // Check duplicate bills in Firestore
       const duplicateChecks = await Promise.all(
         billData.map(async (item) => {
           const existing = await getDocs(
@@ -682,17 +887,25 @@ export default function MonthlyBills() {
       const batch = writeBatch(db);
 
       for (const item of billData) {
-        const billRef = doc(collection(db, "monthlyBills"));
+        const billRef = doc(
+          collection(db, "monthlyBills")
+        );
 
         batch.set(billRef, {
           residentId: item.resident.id,
           residentName: item.resident.name,
+          houseId: item.resident.houseId ?? null,
           month,
 
           lastReading: item.last,
           currentReading: item.current,
 
           units: item.units,
+          rawUnits: item.rawUnits,
+          divideBy: item.divideBy,
+
+          waterAmount: item.waterAmount,
+          serviceCharge: item.serviceCharge,
           amount: item.amount,
 
           ratesApplied: rates.map((rate) => ({
@@ -704,8 +917,7 @@ export default function MonthlyBills() {
           createdAt: serverTimestamp(),
         });
 
-        // Update the resident's latest reading only when
-        // saving a month later than their latest saved bill.
+        // Update resident's latest reading
         const residentBills = allBills.filter(
           (bill) => bill.residentId === item.resident.id
         );
@@ -730,16 +942,20 @@ export default function MonthlyBills() {
       await batch.commit();
 
       setReadings({});
+      setDivisions({});
 
       setMessage(
         `${billData.length} Monthly Bill(s) සාර්ථකව Save කළා!`
       );
+
       setMessageType("success");
     } catch (error) {
       console.error(error);
+
       setMessage(
         error.message || "Bills Save කිරීම අසාර්ථකයි."
       );
+
       setMessageType("error");
     } finally {
       setSaving(false);
@@ -752,6 +968,7 @@ export default function MonthlyBills() {
         <h1 className="text-2xl font-bold text-slate-800">
           Monthly Water Bills
         </h1>
+
         <p className="mt-1 text-sm text-slate-500">
           Monthly meter readings and bill calculations
         </p>
@@ -794,21 +1011,30 @@ export default function MonthlyBills() {
       {/* Monthly Status */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border bg-white p-4">
-          <p className="text-sm text-slate-500">Selected Month</p>
+          <p className="text-sm text-slate-500">
+            Selected Month
+          </p>
+
           <p className="mt-1 font-bold text-slate-800">
             {formatMonth(month)}
           </p>
         </div>
 
         <div className="rounded-xl border bg-white p-4">
-          <p className="text-sm text-slate-500">Saved Bills</p>
+          <p className="text-sm text-slate-500">
+            Saved Bills
+          </p>
+
           <p className="mt-1 text-2xl font-bold text-emerald-700">
             {savedCount}
           </p>
         </div>
 
         <div className="rounded-xl border bg-white p-4">
-          <p className="text-sm text-slate-500">Pending Bills</p>
+          <p className="text-sm text-slate-500">
+            Pending Bills
+          </p>
+
           <p className="mt-1 text-2xl font-bold text-blue-700">
             {pendingRows.length}
           </p>
@@ -819,6 +1045,7 @@ export default function MonthlyBills() {
       <div className="overflow-hidden rounded-xl border bg-white">
         <div className="flex items-center gap-2 border-b p-5">
           <Droplets className="text-blue-600" />
+
           <h2 className="font-semibold text-slate-800">
             Residents Reading Table
           </h2>
@@ -834,14 +1061,18 @@ export default function MonthlyBills() {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[950px] text-left text-sm">
+            <table className="w-full min-w-[1250px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
+                  <th className="p-4">House ID</th>
                   <th className="p-4">Resident Name</th>
                   <th className="p-4">Last Reading</th>
                   <th className="p-4">Current Reading</th>
                   <th className="p-4">Units Used</th>
-                  <th className="p-4">Bill Amount</th>
+                  <th className="p-4">Divide By</th>
+                  <th className="p-4">Water Charge</th>
+                  <th className="p-4">Service Charge</th>
+                  <th className="p-4">Total Bill</th>
                   <th className="p-4">Status</th>
                 </tr>
               </thead>
@@ -852,8 +1083,12 @@ export default function MonthlyBills() {
                     key={row.resident.id}
                     className="border-t"
                   >
+                    <td className="p-4 font-semibold text-slate-600">
+                      {row.resident.houseId ?? "—"}
+                    </td>
+
                     <td className="p-4 font-medium text-slate-800">
-                      {row.resident.name}
+                      {row.resident.name || ""}
                     </td>
 
                     <td className="p-4">
@@ -868,10 +1103,14 @@ export default function MonthlyBills() {
                             min={row.last}
                             step="any"
                             value={editingCurrent}
-                            onChange={(e) => setEditingCurrent(e.target.value)}
+                            onChange={(e) =>
+                              setEditingCurrent(e.target.value)
+                            }
                             className="w-36 rounded-lg border border-blue-400 p-2 outline-none focus:border-blue-600"
                           />
-                        ) : row.current
+                        ) : (
+                          row.current
+                        )
                       ) : row.canEnter ? (
                         <input
                           type="number"
@@ -893,10 +1132,76 @@ export default function MonthlyBills() {
                     </td>
 
                     <td className="p-4 font-semibold">
-                      {row.units === null ? "—" : row.units}
+                      {row.units === null
+                        ? "—"
+                        : Number(row.units.toFixed(2))}
+
+                      {row.rawUnits !== null &&
+                        row.rawUnits !== undefined &&
+                        row.divideBy > 1 && (
+                          <span className="ml-1 block text-xs font-normal text-slate-500">
+                            ({row.rawUnits} ÷ {row.divideBy})
+                          </span>
+                        )}
                     </td>
 
+                    <td className="p-4">
+                      {row.saved ? (
+                        row.editing ? (
+                          <select
+                            value={editingDivideBy}
+                            onChange={(e) =>
+                              setEditingDivideBy(
+                                Number(e.target.value)
+                              )
+                            }
+                            className="rounded-lg border border-blue-300 p-2"
+                          >
+                            <option value={1}>1 (No divide)</option>
+                            <option value={2}>2</option>
+                            <option value={3}>3</option>
+                          </select>
+                        ) : (
+                          row.divideBy || 1
+                        )
+                      ) : row.canEnter ? (
+                        <select
+                          value={divisions[row.resident.id] || 1}
+                          onChange={(e) =>
+                            setDivisions((previous) => ({
+                              ...previous,
+                              [row.resident.id]: Number(
+                                e.target.value
+                              ),
+                            }))
+                          }
+                          className="rounded-lg border border-slate-300 p-2"
+                        >
+                          <option value={1}>1 (No divide)</option>
+                          <option value={2}>2</option>
+                          <option value={3}>3</option>
+                        </select>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+
+                    {/* Water Charge */}
                     <td className="p-4 font-semibold text-blue-700">
+                      {row.waterAmount === null
+                        ? "—"
+                        : formatMoney(row.waterAmount)}
+                    </td>
+
+                    {/* Service Charge */}
+                    <td className="p-4 font-semibold text-orange-600">
+                      {row.amount === null
+                        ? "—"
+                        : formatMoney(row.serviceCharge)}
+                    </td>
+
+                    {/* Total Bill */}
+                    <td className="p-4 font-bold text-emerald-700">
                       {row.amount === null
                         ? "—"
                         : formatMoney(row.amount)}
@@ -907,13 +1212,17 @@ export default function MonthlyBills() {
                         row.editing ? (
                           <div className="flex flex-wrap items-center gap-2">
                             <button
-                              onClick={() => updateSavedBill(row.bill)}
+                              onClick={() =>
+                                updateSavedBill(row.bill)
+                              }
                               disabled={saving}
                               className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                             >
                               <Save size={14} />
+
                               {saving ? "Updating..." : "Update"}
                             </button>
+
                             <button
                               onClick={cancelEditing}
                               disabled={saving}
@@ -929,9 +1238,15 @@ export default function MonthlyBills() {
                               <CheckCircle size={14} />
                               Saved
                             </span>
+
                             <button
-                              onClick={() => startEditing(row.bill)}
-                              disabled={saving || editingBillId !== null}
+                              onClick={() =>
+                                startEditing(row.bill)
+                              }
+                              disabled={
+                                saving ||
+                                editingBillId !== null
+                              }
                               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
                             >
                               <Pencil size={14} />
@@ -960,13 +1275,19 @@ export default function MonthlyBills() {
           </div>
         )}
 
+        {/* Monthly Total */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-t bg-slate-50 p-5">
           <div>
             <p className="text-sm text-slate-500">
               Selected Month Total
             </p>
+
             <p className="text-xl font-bold text-slate-800">
               {formatMoney(totalAmount)}
+            </p>
+
+            <p className="mt-1 text-xs text-slate-500">
+              Water Charges + Service Charges
             </p>
           </div>
 
@@ -982,11 +1303,13 @@ export default function MonthlyBills() {
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-3 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             <Save size={18} />
+
             {saving ? "Saving..." : "Save Monthly Bills"}
           </button>
         </div>
       </div>
 
+      {/* Messages */}
       {message && (
         <div
           className={`flex items-start gap-3 rounded-lg border p-4 text-sm ${
@@ -1002,6 +1325,7 @@ export default function MonthlyBills() {
           ) : (
             <AlertCircle size={19} />
           )}
+
           {message}
         </div>
       )}
@@ -1010,6 +1334,7 @@ export default function MonthlyBills() {
       <div className="rounded-xl border bg-white p-5">
         <div className="mb-3 flex items-center gap-2">
           <Calculator className="text-blue-600" />
+
           <h3 className="font-semibold">
             Water Rate Chart
           </h3>
@@ -1029,6 +1354,7 @@ export default function MonthlyBills() {
               <p className="text-xs text-slate-500">
                 {item.from}–{item.to} Units
               </p>
+
               <p className="font-semibold">
                 Rs. {Number(item.rate).toLocaleString("en-US")} / unit
               </p>
@@ -1037,8 +1363,12 @@ export default function MonthlyBills() {
         </div>
 
         <div className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-          Currently configured for 1–50 units only.
-          Bills above 50 units cannot be saved.
+          Currently configured for 1–100 units only.
+          Bills above 100 units cannot be saved unless divided.
+        </div>
+
+        <div className="mt-3 rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
+          Fixed Service Charge: Rs. 100 per new monthly bill.
         </div>
       </div>
     </div>

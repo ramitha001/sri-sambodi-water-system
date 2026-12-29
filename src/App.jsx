@@ -1,9 +1,10 @@
-
 import './App.css'
 import { useState, useEffect } from 'react'
+
 import {
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithEmailAndPassword,
   onAuthStateChanged,
   signOut
 } from 'firebase/auth'
@@ -187,19 +188,27 @@ function App() {
 
   const [active, setActive] = useState('Dashboard')
   const [menuOpen, setMenuOpen] = useState(false)
+
   const [user, setUser] = useState(null)
+
   const [authLoading, setAuthLoading] = useState(true)
   const [showLoading, setShowLoading] = useState(true)
+
   const [loginError, setLoginError] = useState('')
+
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
 
 
   // Minimum 4-second loading screen
   useEffect(() => {
+
     const timer = setTimeout(() => {
       setShowLoading(false)
     }, 4000)
 
     return () => clearTimeout(timer)
+
   }, [])
 
 
@@ -208,25 +217,32 @@ function App() {
 
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
 
-      if (
-        currentUser &&
-        currentUser.email === 'ramithaguruge@gmail.com' &&
-        currentUser.emailVerified
-      ) {
+      const isAdmin =
+        currentUser?.email === 'ramithaguruge@gmail.com' &&
+        currentUser?.emailVerified
+
+      const isTempleUser =
+        currentUser?.email === 'temple123@srisambodi.app'
+
+      if (currentUser && (isAdmin || isTempleUser)) {
 
         setUser(currentUser)
+        setLoginError('')
 
       } else {
 
         setUser(null)
 
         if (currentUser) {
+
           signOut(auth)
 
           setLoginError(
-            'Access denied. Use the authorized Google account.'
+            'Access denied. Unauthorized account.'
           )
+
         }
+
       }
 
       setAuthLoading(false)
@@ -236,6 +252,48 @@ function App() {
     return () => unsubscribe()
 
   }, [])
+
+
+  // Username and Password Login
+  const handleUsernameLogin = async (e) => {
+
+    e.preventDefault()
+
+    setLoginError('')
+
+    if (!username.trim() || !password) {
+
+      setLoginError(
+        'Please enter your username and password.'
+      )
+
+      return
+    }
+
+    try {
+
+      const email =
+        `${username.trim().toLowerCase()}@srisambodi.app`
+
+      await signInWithEmailAndPassword(
+        auth,
+        email,
+        password
+      )
+
+      setPassword('')
+
+    } catch (error) {
+
+      console.error(error)
+
+      setLoginError(
+        'Invalid username or password. Please try again.'
+      )
+
+    }
+
+  }
 
 
   // Google Login
@@ -257,9 +315,12 @@ function App() {
 
       console.error(error)
 
-      setLoginError('Login failed. Please try again.')
+      setLoginError(
+        'Login failed. Please try again.'
+      )
 
     }
+
   }
 
 
@@ -273,23 +334,31 @@ function App() {
       setActive('Dashboard')
       setMenuOpen(false)
 
+      setUsername('')
+      setPassword('')
+
     } catch (error) {
 
       console.error(error)
 
     }
+
   }
 
 
   const selectPage = (page) => {
+
     setActive(page)
     setMenuOpen(false)
+
   }
 
 
   // Loading Screen
   if (authLoading || showLoading) {
+
     return <LoadingScreen />
+
   }
 
 
@@ -303,7 +372,9 @@ function App() {
         <div className="bg-white p-6 sm:p-8 md:p-10 rounded-2xl shadow-lg text-center max-w-md w-full">
 
           <div className="bg-emerald-50 text-emerald-700 w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center mx-auto mb-5">
+
             <Droplets size={40} />
+
           </div>
 
           <h1 className="text-2xl font-bold text-slate-800">
@@ -320,18 +391,99 @@ function App() {
             Sign in to manage monthly water bills and household records.
           </p>
 
+
+          {/* Username Login Form */}
+
+          <form
+            onSubmit={handleUsernameLogin}
+            className="space-y-4"
+          >
+
+            <div className="text-left">
+
+              <label className="block text-sm font-semibold text-slate-700 mb-2">
+                Username
+              </label>
+
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Enter username"
+                autoComplete="username"
+                className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                required
+              />
+
+            </div>
+
+
+            <div className="text-left">
+
+              <label className="block text-sm font-semibold text-slate-700 mb-2">
+                Password
+              </label>
+
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                autoComplete="current-password"
+                className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                required
+              />
+
+            </div>
+
+
+            <button
+              type="submit"
+              className="w-full min-h-12 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white px-4 py-3 rounded-xl font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+            >
+              Login to System
+            </button>
+
+          </form>
+
+
+          {/* Error Message */}
+
+          {loginError && (
+
+            <p
+              role="alert"
+              className="text-red-600 text-sm mt-4"
+            >
+              {loginError}
+            </p>
+
+          )}
+
+
+          {/* Google Login */}
+
+          <div className="flex items-center gap-3 my-5">
+
+            <div className="flex-1 border-t border-slate-200" />
+
+            <span className="text-xs text-slate-400">
+              OR
+            </span>
+
+            <div className="flex-1 border-t border-slate-200" />
+
+          </div>
+
+
           <button
+            type="button"
             onClick={handleGoogleLogin}
-            className="w-full min-h-12 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white px-4 py-3 rounded-xl font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+            className="w-full min-h-12 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-3 rounded-xl font-semibold transition"
           >
             Sign in with Google
           </button>
 
-          {loginError && (
-            <p role="alert" className="text-red-600 text-sm mt-4">
-              {loginError}
-            </p>
-          )}
 
           <p className="text-xs text-slate-400 mt-8">
             Sri Sambodi Viharasthanaya
@@ -342,7 +494,9 @@ function App() {
         </div>
 
       </div>
+
     )
+
   }
 
 
@@ -350,6 +504,7 @@ function App() {
   return (
 
     <div className="min-h-screen bg-slate-50 text-slate-800">
+
 
       {/* Mobile Navigation Overlay */}
 
@@ -373,6 +528,7 @@ function App() {
           menuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
+
 
         {/* Logo */}
 
@@ -398,6 +554,7 @@ function App() {
 
           </div>
 
+
           <button
             type="button"
             className="md:hidden p-2 rounded-lg text-slate-500 hover:bg-slate-100"
@@ -417,7 +574,10 @@ function App() {
 
         {/* Navigation */}
 
-        <nav className="space-y-1 flex-1 overflow-y-auto" aria-label="Main navigation">
+        <nav
+          className="space-y-1 flex-1 overflow-y-auto"
+          aria-label="Main navigation"
+        >
 
           {navigation.map((item) => {
 
@@ -438,19 +598,26 @@ function App() {
                 }`}
               >
 
-                <Icon size={19} className="shrink-0" />
+                <Icon
+                  size={19}
+                  className="shrink-0"
+                />
 
                 <span className="truncate">
                   {item.name}
                 </span>
 
                 {isActive && (
-                  <ChevronRight size={16} className="ml-auto shrink-0" />
+                  <ChevronRight
+                    size={16}
+                    className="ml-auto shrink-0"
+                  />
                 )}
 
               </button>
 
             )
+
           })}
 
         </nav>
@@ -460,7 +627,10 @@ function App() {
 
         <div className="mt-5 bg-emerald-50 rounded-xl p-3 sm:p-4">
 
-          <Droplets className="text-emerald-700 mb-2" size={21} />
+          <Droplets
+            className="text-emerald-700 mb-2"
+            size={21}
+          />
 
           <p className="text-sm font-semibold text-emerald-900">
             Sri Sambodi Viharasthanaya
@@ -479,6 +649,7 @@ function App() {
 
       <main className="app-main min-h-screen md:ml-56 lg:ml-64 min-w-0">
 
+
         {/* Header */}
 
         <header className="app-header min-h-[68px] sm:min-h-[76px] bg-white border-b border-slate-200 px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-3 sticky top-0 z-30">
@@ -495,6 +666,7 @@ function App() {
             >
               <Menu size={23} />
             </button>
+
 
             <div className="min-w-0">
 
@@ -532,6 +704,7 @@ function App() {
 
             </div>
 
+
             <button
               type="button"
               onClick={handleLogout}
@@ -556,10 +729,12 @@ function App() {
         <div className="app-page-content w-full max-w-[1600px] mx-auto p-3 sm:p-5 lg:p-8 min-w-0">
 
           {active === 'Dashboard' && (
+
             <Dashboard
               onAddReading={() => selectPage('Monthly Bills')}
               onViewHistory={() => selectPage('Bill History')}
             />
+
           )}
 
           {active === 'Residents' && <Residents />}
@@ -579,7 +754,9 @@ function App() {
       </main>
 
     </div>
+
   )
+
 }
 
 export default App
