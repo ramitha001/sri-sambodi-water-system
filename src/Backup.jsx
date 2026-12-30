@@ -32,6 +32,30 @@ const COLLECTIONS = [
 const APP_NAME = "Sri Sambodi Viharasthanaya";
 const SYSTEM_NAME = "Water Management System";
 
+
+// Load and embed a Unicode Sinhala font so resident names are not replaced
+// with unsupported-character symbols in the generated PDF.
+async function addSinhalaFont(pdf) {
+  const fontUrl =
+    "https://notofonts.github.io/sinhala/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf";
+
+  const response = await fetch(fontUrl);
+  if (!response.ok) {
+    throw new Error("Sinhala font could not be loaded. Please check your internet connection.");
+  }
+
+  const fontBytes = new Uint8Array(await response.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < fontBytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...fontBytes.subarray(i, i + chunkSize));
+  }
+  const fontBase64 = btoa(binary);
+
+  pdf.addFileToVFS("NotoSansSinhala-Regular.ttf", fontBase64);
+  pdf.addFont("NotoSansSinhala-Regular.ttf", "NotoSinhala", "normal");
+}
+
 function formatValue(value) {
   if (value === null || value === undefined) return "";
 
@@ -66,6 +90,19 @@ function getDisplayName(record) {
     record.residentId ||
     "N/A"
   );
+}
+
+// Sort household records by their numeric House ID (1, 2, 3 ... 57).
+function getHouseIdNumber(record) {
+  const rawId = record?.houseId ?? record?.houseID ?? record?.houseNumber;
+  if (rawId === null || rawId === undefined || rawId === "") return Number.MAX_SAFE_INTEGER;
+  const numericId = Number(String(rawId).trim());
+  return Number.isFinite(numericId) ? numericId : Number.MAX_SAFE_INTEGER;
+}
+
+function getHouseIdLabel(record) {
+  const value = record?.houseId ?? record?.houseID ?? record?.houseNumber;
+  return value === null || value === undefined || value === "" ? "-" : String(value);
 }
 
 function getMonthLabel(month) {
@@ -191,6 +228,9 @@ export default function Backup() {
         format: "a4",
       });
 
+      // Embed Sinhala Unicode font before writing resident names into tables.
+      await addSinhalaFont(pdf);
+
       const pageWidth =
         pdf.internal.pageSize.getWidth();
 
@@ -285,10 +325,17 @@ export default function Backup() {
 
       pdf.text("Resident Records", 15, y);
 
-      const residentRows = residents.map((item) => {
+      const sortedResidents = [...residents].sort((a, b) => {
+        const aHouseId = getHouseIdNumber(a.data || {});
+        const bHouseId = getHouseIdNumber(b.data || {});
+        return aHouseId - bHouseId;
+      });
+
+      const residentRows = sortedResidents.map((item) => {
         const r = item.data || {};
 
         return [
+          getHouseIdLabel(r),
           getDisplayName(r),
           formatValue(r.currentReading),
           r.active === false ? "Inactive" : "Active",
@@ -299,6 +346,7 @@ export default function Backup() {
       autoTable(pdf, {
         startY: y + 4,
         head: [[
+          "House ID",
           "Resident Name",
           "Current Reading",
           "Status",
@@ -306,15 +354,16 @@ export default function Backup() {
         ]],
         body: residentRows.length
           ? residentRows
-          : [["No resident records", "", "", ""]],
+          : [["No resident records", "", "", "", ""]],
         theme: "grid",
         styles: {
-          font: "helvetica",
+          font: "NotoSinhala",
           fontSize: 9,
           cellPadding: 3,
           overflow: "linebreak",
         },
         headStyles: {
+          font: "NotoSinhala",
           fillColor: [31, 105, 76],
         },
       });
@@ -327,12 +376,39 @@ export default function Backup() {
 
       pdf.text("Monthly Water Bills", 15, y);
 
-      const billRows = bills.map((item) => {
+      // Resolve a bill's House ID directly when saved; otherwise use its
+      // resident document ID to look up the matching resident's House ID.
+      const residentById = new Map(
+        residents.map((item) => [item.id, item.data || {}])
+      );
+
+      const sortedBills = [...bills].sort((a, b) => {
+        const billA = a.data || {};
+        const billB = b.data || {};
+        const residentA = residentById.get(billA.residentId) || {};
+        const residentB = residentById.get(billB.residentId) || {};
+        const houseA = getHouseIdNumber({
+          houseId: billA.houseId ?? residentA.houseId ?? residentA.houseID ?? residentA.houseNumber,
+        });
+        const houseB = getHouseIdNumber({
+          houseId: billB.houseId ?? residentB.houseId ?? residentB.houseID ?? residentB.houseNumber,
+        });
+
+        if (houseA !== houseB) return houseA - houseB;
+        return String(billB.month || "").localeCompare(String(billA.month || ""));
+      });
+
+      const billRows = sortedBills.map((item) => {
         const b = item.data || {};
+
+        const linkedResident = residentById.get(b.residentId) || {};
+        const houseId = b.houseId ?? b.houseID ?? b.houseNumber ??
+          linkedResident.houseId ?? linkedResident.houseID ?? linkedResident.houseNumber;
 
         return [
           getMonthLabel(b.month),
-          getDisplayName(b),
+          houseId === null || houseId === undefined || houseId === "" ? "-" : String(houseId),
+          getDisplayName({ ...linkedResident, ...b }),
           formatValue(b.lastReading),
           formatValue(b.currentReading),
           formatValue(
@@ -350,7 +426,8 @@ export default function Backup() {
         startY: y + 4,
         head: [[
           "Billing Month",
-          "Resident",
+          "House ID",
+          "Resident Name",
           "Last Reading",
           "Current Reading",
           "Units",
@@ -358,14 +435,15 @@ export default function Backup() {
         ]],
         body: billRows.length
           ? billRows
-          : [["No monthly bills", "", "", "", "", ""]],
+          : [["No monthly bills", "", "", "", "", "", ""]],
         theme: "grid",
         styles: {
-          font: "helvetica",
+          font: "NotoSinhala",
           fontSize: 9,
           cellPadding: 3,
         },
         headStyles: {
+          font: "NotoSinhala",
           fillColor: [31, 105, 76],
         },
       });

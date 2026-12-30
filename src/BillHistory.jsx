@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from 'react'
 import {
   collection,
@@ -44,14 +43,29 @@ export default function BillHistory() {
   }, [])
 
   const filteredBills = useMemo(() => {
-    return bills.filter((bill) => {
-      const matchesMonth = !month || bill.month === month
-      const matchesName = (bill.residentName || '')
-        .toLowerCase()
-        .includes(search.toLowerCase())
+    return bills
+      .filter((bill) => {
+        const matchesMonth = !month || bill.month === month
+        const matchesName = (bill.residentName || '')
+          .toLowerCase()
+          .includes(search.toLowerCase())
 
-      return matchesMonth && matchesName
-    })
+        return matchesMonth && matchesName
+      })
+      .sort((a, b) => {
+        // Sort households numerically by House ID (1, 2, 3 ... 57).
+        const houseA = Number(a.houseId)
+        const houseB = Number(b.houseId)
+        const validA = a.houseId !== undefined && a.houseId !== null && a.houseId !== '' && Number.isFinite(houseA)
+        const validB = b.houseId !== undefined && b.houseId !== null && b.houseId !== '' && Number.isFinite(houseB)
+
+        if (validA && validB && houseA !== houseB) return houseA - houseB
+        if (validA && !validB) return -1
+        if (!validA && validB) return 1
+
+        // For the same House ID, show the latest billing month first.
+        return String(b.month || '').localeCompare(String(a.month || ''))
+      })
   }, [bills, month, search])
 
   const totalUnits = filteredBills.reduce(

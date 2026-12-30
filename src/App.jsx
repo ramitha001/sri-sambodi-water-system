@@ -30,6 +30,8 @@ import {
   Menu,
   X,
   Droplets,
+  Moon,
+  Sun,
   ChevronRight,
   LogOut
 } from 'lucide-react'
@@ -188,6 +190,12 @@ function App() {
 
   const [active, setActive] = useState('Dashboard')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [theme, setTheme] = useState(() => {
+    return typeof window !== 'undefined' && localStorage.getItem('sriSambodiTheme') === 'dark' ? 'dark' : 'light'
+  })
+  const [waterAnimationEnabled, setWaterAnimationEnabled] = useState(() => {
+    return typeof window !== 'undefined' && localStorage.getItem('waterAnimationEnabled') === 'true'
+  })
 
   const [user, setUser] = useState(null)
 
@@ -199,6 +207,16 @@ function App() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
 
+
+  // Save the selected theme on this device
+  useEffect(() => {
+    localStorage.setItem('sriSambodiTheme', theme)
+  }, [theme])
+
+  // Save the water animation preference on this device
+  useEffect(() => {
+    localStorage.setItem('waterAnimationEnabled', String(waterAnimationEnabled))
+  }, [waterAnimationEnabled])
 
   // Minimum 4-second loading screen
   useEffect(() => {
@@ -503,8 +521,56 @@ function App() {
   // Main Application
   return (
 
-    <div className="min-h-screen bg-slate-50 text-slate-800">
+    <div className="app-shell relative isolate min-h-screen bg-slate-50 text-slate-800" data-theme={theme}>
 
+      <style>{`
+        @keyframes waterDropFall {
+          0% { transform: translate3d(0, -30px, 0) rotate(0deg); opacity: 0; }
+          8% { opacity: .42; }
+          85% { opacity: .30; }
+          100% { transform: translate3d(18px, 110vh, 0) rotate(12deg); opacity: 0; }
+        }
+        .water-animation-layer {
+          position: fixed;
+          inset: 0;
+          z-index: 40;
+          overflow: hidden;
+          pointer-events: none;
+          user-select: none;
+        }
+        .water-animation-drop {
+          position: absolute;
+          top: -24px;
+          width: 9px;
+          height: 16px;
+          border-radius: 70% 30% 65% 35%;
+          background: linear-gradient(145deg, rgba(255,255,255,.98), rgba(14,165,233,.62));
+          border: 1px solid rgba(14,165,233,.22);
+          box-shadow: 0 0 12px rgba(14,165,233,.32);
+          animation: waterDropFall linear infinite;
+          will-change: transform, opacity;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .water-animation-drop { animation: none !important; display: none; }
+        }
+      `}</style>
+
+      {waterAnimationEnabled && (
+        <div className="water-animation-layer" aria-hidden="true">
+          {Array.from({ length: 18 }, (_, index) => (
+            <span
+              key={index}
+              className="water-animation-drop"
+              style={{
+                left: `${(index * 47 + 8) % 100}%`,
+                animationDelay: `${-((index * 1.7) % 16)}s`,
+                animationDuration: `${9 + (index % 5) * 2}s`,
+                opacity: 0.58 + (index % 4) * 0.08
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Mobile Navigation Overlay */}
 
@@ -647,7 +713,7 @@ function App() {
 
       {/* Main Content */}
 
-      <main className="app-main min-h-screen md:ml-56 lg:ml-64 min-w-0">
+      <main className="app-main relative z-30 min-h-screen md:ml-56 lg:ml-64 min-w-0">
 
 
         {/* Header */}
@@ -704,6 +770,35 @@ function App() {
 
             </div>
 
+
+            <button
+              type="button"
+              onClick={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+              aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+              aria-pressed={theme === 'dark'}
+              title={theme === 'light' ? 'Dark mode' : 'Light mode'}
+              className="min-h-10 px-2.5 sm:px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 dark-theme-control text-sm font-semibold flex items-center gap-2 transition"
+            >
+              {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
+              <span className="hidden sm:inline">{theme === 'light' ? 'Dark' : 'Light'} Mode</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWaterAnimationEnabled((enabled) => !enabled)}
+              aria-pressed={waterAnimationEnabled}
+              title={waterAnimationEnabled ? 'Turn off water animation' : 'Turn on water animation'}
+              className={`min-h-10 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition ${
+                waterAnimationEnabled
+                  ? 'bg-sky-50 text-sky-700 hover:bg-sky-100'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              <Droplets size={16} />
+              <span className="hidden sm:inline">
+                Water FX {waterAnimationEnabled ? 'On' : 'Off'}
+              </span>
+            </button>
 
             <button
               type="button"

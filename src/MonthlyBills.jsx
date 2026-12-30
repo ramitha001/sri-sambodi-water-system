@@ -311,23 +311,29 @@ export default function MonthlyBills() {
           : Number(existingBill.divideBy || 1);
 
         const units =
-          rawUnits === null ? null : rawUnits / divideBy;
+          rawUnits === null || current === 0
+            ? null
+            : rawUnits / divideBy;
 
         const billRates = getValidBillRates(
           existingBill.ratesApplied,
           rates
         );
 
+        const isEmptyHouse = current === 0;
+        const isPendingCorrection =
+          current !== null && current < last;
+
         const waterAmount =
-          units === null || !billRates
+          units === null || isEmptyHouse || isPendingCorrection || !billRates
             ? null
             : calculateBill(units, billRates);
 
-        // Existing bills keep their original service charge.
-        // Old bills without a serviceCharge field remain unchanged.
-        const serviceCharge = Number(
-          existingBill.serviceCharge ?? 0
-        );
+        // Empty houses and lower readings are saved without bill charges.
+        const serviceCharge =
+          isEmptyHouse || isPendingCorrection
+            ? null
+            : Number(existingBill.serviceCharge ?? 0);
 
         const amount =
           waterAmount === null
@@ -390,13 +396,26 @@ export default function MonthlyBills() {
       const divideBy = Number(divisions[resident.id] || 1);
 
       const units =
-        rawUnits === null ? null : rawUnits / divideBy;
+        rawUnits === null || current === 0
+          ? null
+          : rawUnits / divideBy;
+
+      const isEmptyHouse = current === 0;
+      const isPendingCorrection =
+        current !== null &&
+        lastReading !== null &&
+        current < lastReading;
 
       const waterAmount =
-        units === null ? null : calculateBill(units, rates);
+        units === null || isEmptyHouse || isPendingCorrection
+          ? null
+          : calculateBill(units, rates);
 
-      // New bills have Rs.100 service charge
-      const serviceCharge = SERVICE_CHARGE;
+      // Do not charge empty houses or readings awaiting correction.
+      const serviceCharge =
+        isEmptyHouse || isPendingCorrection
+          ? null
+          : SERVICE_CHARGE;
 
       const amount =
         waterAmount === null
@@ -429,13 +448,15 @@ export default function MonthlyBills() {
           )
       )
       .map((bill) => {
-        const waterAmount = Number(
-          bill.waterAmount ?? bill.amount ?? 0
-        );
+        const isSpecialReading =
+          bill.emptyHouse || bill.pendingCorrection;
+        const waterAmount = isSpecialReading
+          ? null
+          : Number(bill.waterAmount ?? bill.amount ?? 0);
 
-        const serviceCharge = Number(
-          bill.serviceCharge ?? 0
-        );
+        const serviceCharge = isSpecialReading
+          ? null
+          : Number(bill.serviceCharge ?? 0);
 
         return {
           resident: {
@@ -450,14 +471,18 @@ export default function MonthlyBills() {
           editing: false,
           last: Number(bill.lastReading),
           current: Number(bill.currentReading),
-          units: Number(bill.units),
-          rawUnits: Number(bill.rawUnits ?? bill.units),
+          units: isSpecialReading
+            ? (bill.emptyHouse ? null : Number(bill.units))
+            : Number(bill.units),
+          rawUnits: isSpecialReading
+            ? (bill.emptyHouse ? null : Number(bill.rawUnits ?? bill.units))
+            : Number(bill.rawUnits ?? bill.units),
           divideBy: Number(bill.divideBy || 1),
           waterAmount,
           serviceCharge,
-          amount: Number(
-            bill.amount ?? waterAmount + serviceCharge
-          ),
+          amount: isSpecialReading
+            ? null
+            : Number(bill.amount ?? waterAmount + serviceCharge),
           canEnter: false,
           reason: "",
         };
@@ -528,56 +553,20 @@ export default function MonthlyBills() {
     if (
       editingCurrent === "" ||
       !Number.isFinite(newCurrent) ||
-      newCurrent < Number(bill.lastReading) ||
       newCurrent < 0
     ) {
-      setMessage(
-        "Current Reading එක Last Reading එකට වඩා අඩු නොවිය යුතුයි."
-      );
+      setMessage("නිවැරදි Current Reading අගයක් ඇතුළත් කරන්න.");
       setMessageType("error");
       return;
     }
-
-    const billRates = getValidBillRates(
-      bill.ratesApplied,
-      rates
-    );
 
     const newRawUnits =
       newCurrent - Number(bill.lastReading);
-
     const newDivideBy = Number(editingDivideBy || 1);
     const newUnits = newRawUnits / newDivideBy;
-
-    if (!billRates) {
-      setMessage(
-        "Water Rate Settings නිවැරදි නැහැ. Rates පරීක්ෂා කරන්න."
-      );
-      setMessageType("error");
-      return;
-    }
-
-    const newWaterAmount = calculateBill(
-      newUnits,
-      billRates
-    );
-
-    if (newWaterAmount === null) {
-      setMessage(
-        "Units 100 ඉක්මවා ඇත හෝ Rate Settings නිවැරදි නැහැ. Update කළ නොහැක."
-      );
-      setMessageType("error");
-      return;
-    }
-
-    // Keep the existing service charge.
-    // Old bills without serviceCharge remain without it.
-    const newServiceCharge = Number(
-      bill.serviceCharge ?? 0
-    );
-
-    const newAmount =
-      newWaterAmount + newServiceCharge;
+    const isEmptyHouse = newCurrent === 0;
+    const isPendingCorrection =
+      !isEmptyHouse && newCurrent < Number(bill.lastReading);
 
     setSaving(true);
     setMessage("");
@@ -595,8 +584,72 @@ export default function MonthlyBills() {
         throw new Error("Bill එක සොයාගත නොහැක.");
       }
 
-      let previousReading = newCurrent;
+      // Save special readings without calculating charges.
+      // Later bills are left untouched until this reading is corrected.
+      if (isEmptyHouse || isPendingCorrection) {
+        const batch = writeBatch(db);
+        batch.update(doc(db, "monthlyBills", bill.id), {
+          currentReading: newCurrent,
+          units: isEmptyHouse ? null : newUnits,
+          rawUnits: isEmptyHouse ? null : newRawUnits,
+          divideBy: newDivideBy,
+          waterAmount: null,
+          serviceCharge: null,
+          amount: null,
+          emptyHouse: isEmptyHouse,
+          pendingCorrection: isPendingCorrection,
+          readingStatus: isEmptyHouse
+            ? "empty-house"
+            : "pending-correction",
+          updatedAt: serverTimestamp(),
+        });
 
+        const isLatestBill =
+          editedIndex === residentBills.length - 1;
+        if (isLatestBill) {
+          batch.update(doc(db, "residents", bill.residentId), {
+            currentReading: newCurrent,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        await batch.commit();
+        setEditingBillId(null);
+        setEditingCurrent("");
+        setEditingDivideBy(1);
+        setMessage(
+          isEmptyHouse
+            ? "Empty House ලෙස Save කළා. Charges එකතු කළේ නැහැ."
+            : "Reading එක Pending Correction ලෙස Save කළා. Units සහ Bill Amount හිස්ව තැබුවා."
+        );
+        setMessageType("success");
+        return;
+      }
+
+      const billRates = getValidBillRates(
+        bill.ratesApplied,
+        rates
+      );
+
+      if (!billRates) {
+        throw new Error(
+          "Water Rate Settings නිවැරදි නැහැ. Rates පරීක්ෂා කරන්න."
+        );
+      }
+
+      const newWaterAmount = calculateBill(newUnits, billRates);
+
+      if (newWaterAmount === null) {
+        throw new Error(
+          "Units 100 ඉක්මවා ඇත හෝ Rate Settings නිවැරදි නැහැ. Update කළ නොහැක."
+        );
+      }
+
+      // Keep the existing service charge. Old bills without it remain unchanged.
+      const newServiceCharge = Number(bill.serviceCharge ?? 0);
+      const newAmount = newWaterAmount + newServiceCharge;
+
+      let previousReading = newCurrent;
       const updates = [
         {
           bill,
@@ -630,20 +683,10 @@ export default function MonthlyBills() {
           );
         }
 
-        const laterRawUnits =
-          laterCurrent - previousReading;
-
-        const laterDivideBy =
-          Number(laterBill.divideBy || 1);
-
-        const laterUnits =
-          laterRawUnits / laterDivideBy;
-
-        const laterRates = getValidBillRates(
-          laterBill.ratesApplied,
-          rates
-        );
-
+        const laterRawUnits = laterCurrent - previousReading;
+        const laterDivideBy = Number(laterBill.divideBy || 1);
+        const laterUnits = laterRawUnits / laterDivideBy;
+        const laterRates = getValidBillRates(laterBill.ratesApplied, rates);
         const laterWaterAmount = laterRates
           ? calculateBill(laterUnits, laterRates)
           : null;
@@ -654,13 +697,8 @@ export default function MonthlyBills() {
           );
         }
 
-        // Preserve service charge of each existing later bill
-        const laterServiceCharge = Number(
-          laterBill.serviceCharge ?? 0
-        );
-
-        const laterAmount =
-          laterWaterAmount + laterServiceCharge;
+        const laterServiceCharge = Number(laterBill.serviceCharge ?? 0);
+        const laterAmount = laterWaterAmount + laterServiceCharge;
 
         updates.push({
           bill: laterBill,
@@ -681,42 +719,33 @@ export default function MonthlyBills() {
       const batch = writeBatch(db);
 
       updates.forEach((item) => {
-        batch.update(
-          doc(db, "monthlyBills", item.bill.id),
-          {
-            lastReading: item.lastReading,
-            currentReading: item.currentReading,
-            units: item.units,
-            rawUnits: item.rawUnits,
-            divideBy: item.divideBy,
-
-            waterAmount: item.waterAmount,
-            serviceCharge: item.serviceCharge,
-            amount: item.amount,
-
-            ratesApplied: item.ratesApplied.map((rate) => ({
-              from: Number(rate.from),
-              to: Number(rate.to),
-              rate: Number(rate.rate),
-            })),
-
-            updatedAt: serverTimestamp(),
-          }
-        );
+        batch.update(doc(db, "monthlyBills", item.bill.id), {
+          lastReading: item.lastReading,
+          currentReading: item.currentReading,
+          units: item.units,
+          rawUnits: item.rawUnits,
+          divideBy: item.divideBy,
+          waterAmount: item.waterAmount,
+          serviceCharge: item.serviceCharge,
+          amount: item.amount,
+          emptyHouse: false,
+          pendingCorrection: false,
+          readingStatus: "normal",
+          ratesApplied: item.ratesApplied.map((rate) => ({
+            from: Number(rate.from),
+            to: Number(rate.to),
+            rate: Number(rate.rate),
+          })),
+          updatedAt: serverTimestamp(),
+        });
       });
 
-      // Update resident's latest reading
-      const latestBill =
-        residentBills[residentBills.length - 1];
-
+      const latestBill = residentBills[residentBills.length - 1];
       if (latestBill) {
-        batch.update(
-          doc(db, "residents", bill.residentId),
-          {
-            currentReading: previousReading,
-            updatedAt: serverTimestamp(),
-          }
-        );
+        batch.update(doc(db, "residents", bill.residentId), {
+          currentReading: previousReading,
+          updatedAt: serverTimestamp(),
+        });
       }
 
       await batch.commit();
@@ -724,18 +753,13 @@ export default function MonthlyBills() {
       setEditingBillId(null);
       setEditingCurrent("");
       setEditingDivideBy(1);
-
       setMessage(
         "Bill එක සාර්ථකව Update කළා. ඊළඟ මාසවල Bills ද නැවත ගණනය කළා."
       );
       setMessageType("success");
     } catch (error) {
       console.error(error);
-
-      setMessage(
-        error.message || "Bill Update කිරීම අසාර්ථකයි."
-      );
-
+      setMessage(error.message || "Bill Update කිරීම අසාර්ථකයි.");
       setMessageType("error");
     } finally {
       setSaving(false);
@@ -765,14 +789,26 @@ export default function MonthlyBills() {
       return;
     }
 
-    if (pendingRows.length === 0) {
-      setMessage("Save කිරීමට අලුත් Bills නැහැ.");
+    // Save only residents whose Current Reading has been entered.
+    const enteredRows = pendingRows.filter((row) => {
+      const value = readings[row.resident.id];
+      return value !== undefined && value !== "";
+    });
+
+    if (enteredRows.length === 0) {
+      setMessage("Save කිරීමට අවම වශයෙන් එක් Resident කෙනෙකුගේ Current Reading එකක් ඇතුළත් කරන්න.");
       setMessageType("error");
       return;
     }
 
+    const enteredResidentIds = new Set(
+      enteredRows.map((row) => row.resident.id)
+    );
     const blockedRows = rows.filter(
-      (row) => !row.saved && !row.canEnter
+      (row) =>
+        !row.saved &&
+        !row.canEnter &&
+        enteredResidentIds.has(row.resident.id)
     );
 
     if (blockedRows.length > 0) {
@@ -785,41 +821,27 @@ export default function MonthlyBills() {
 
     const billData = [];
 
-    for (const row of pendingRows) {
+    for (const row of enteredRows) {
       const resident = row.resident;
       const currentValue = readings[resident.id];
-
-      if (
-        currentValue === undefined ||
-        currentValue === ""
-      ) {
-        setMessage(
-          `${resident.name} සඳහා Current Reading ඇතුළත් කරන්න.`
-        );
-        setMessageType("error");
-        return;
-      }
-
       const current = Number(currentValue);
       const last = Number(row.last);
 
-      if (
-        !Number.isFinite(current) ||
-        current < 0 ||
-        current < last
-      ) {
+      if (!Number.isFinite(current) || current < 0) {
         setMessage(
-          `${resident.name}: Current Reading එක Last Reading එකට වඩා අඩුයි හෝ වැරදියි.`
+          `${resident.name}: නිවැරදි Current Reading අගයක් ඇතුළත් කරන්න.`
         );
         setMessageType("error");
         return;
       }
 
-      const rawUnits = current - last;
+      const isEmptyHouse = current === 0;
+      const isPendingCorrection = !isEmptyHouse && current < last;
+      const rawUnits = isEmptyHouse ? null : current - last;
       const divideBy = Number(divisions[resident.id] || 1);
-      const units = rawUnits / divideBy;
+      const units = isEmptyHouse ? null : rawUnits / divideBy;
 
-      if (units > 100) {
+      if (units !== null && units > 100) {
         setMessage(
           `${resident.name}: බෙදීමෙන් පසුවත් Units 100 ඉක්මවා ඇත. Bill එක Save කරන්න බැහැ.`
         );
@@ -827,9 +849,12 @@ export default function MonthlyBills() {
         return;
       }
 
-      const waterAmount = calculateBill(units, rates);
+      const waterAmount =
+        isEmptyHouse || isPendingCorrection
+          ? null
+          : calculateBill(units, rates);
 
-      if (waterAmount === null) {
+      if (!isEmptyHouse && !isPendingCorrection && waterAmount === null) {
         setMessage(
           `${resident.name}: Bill calculation එක සිදු කළ නොහැක.`
         );
@@ -837,8 +862,10 @@ export default function MonthlyBills() {
         return;
       }
 
-      const serviceCharge = SERVICE_CHARGE;
-      const amount = waterAmount + serviceCharge;
+      const serviceCharge =
+        isEmptyHouse || isPendingCorrection ? null : SERVICE_CHARGE;
+      const amount =
+        waterAmount === null ? null : waterAmount + serviceCharge;
 
       billData.push({
         resident,
@@ -850,6 +877,8 @@ export default function MonthlyBills() {
         waterAmount,
         serviceCharge,
         amount,
+        emptyHouse: isEmptyHouse,
+        pendingCorrection: isPendingCorrection,
       });
     }
 
@@ -907,6 +936,13 @@ export default function MonthlyBills() {
           waterAmount: item.waterAmount,
           serviceCharge: item.serviceCharge,
           amount: item.amount,
+          emptyHouse: item.emptyHouse,
+          pendingCorrection: item.pendingCorrection,
+          readingStatus: item.emptyHouse
+            ? "empty-house"
+            : item.pendingCorrection
+              ? "pending-correction"
+              : "normal",
 
           ratesApplied: rates.map((rate) => ({
             from: Number(rate.from),
@@ -945,7 +981,7 @@ export default function MonthlyBills() {
       setDivisions({});
 
       setMessage(
-        `${billData.length} Monthly Bill(s) සාර්ථකව Save කළා!`
+        `${billData.length} Resident(s) සඳහා Monthly Bill(s) සාර්ථකව Save කළා! Reading ඇතුළත් නොකළ Residents ඉතිරිව ඇත.`
       );
 
       setMessageType("success");
@@ -1100,7 +1136,6 @@ export default function MonthlyBills() {
                         row.editing ? (
                           <input
                             type="number"
-                            min={row.last}
                             step="any"
                             value={editingCurrent}
                             onChange={(e) =>
@@ -1114,7 +1149,6 @@ export default function MonthlyBills() {
                       ) : row.canEnter ? (
                         <input
                           type="number"
-                          min={row.last}
                           step="any"
                           value={readings[row.resident.id] ?? ""}
                           onChange={(e) =>
@@ -1234,9 +1268,18 @@ export default function MonthlyBills() {
                           </div>
                         ) : (
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-                              <CheckCircle size={14} />
-                              Saved
+                            <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
+                              row.bill?.emptyHouse
+                                ? "bg-slate-100 text-slate-600"
+                                : row.bill?.pendingCorrection
+                                  ? "bg-amber-50 text-amber-700"
+                                  : "bg-emerald-50 text-emerald-700"
+                            }`}>
+                              {row.bill?.emptyHouse
+                                ? "Empty House"
+                                : row.bill?.pendingCorrection
+                                  ? "Pending Correction"
+                                  : <><CheckCircle size={14} /> Saved</>}
                             </span>
 
                             <button
